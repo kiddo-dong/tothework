@@ -714,6 +714,14 @@ curl localhost:8081/actuator/health    # 서버에서 (SSM 세션 또는 SSM 원
 | [`docs/chat-deployment.md`](docs/chat-deployment.md) | 채팅·서버 2대 배포 체크리스트 (ALB, ElastiCache, 환경 변수, 순차 배포) |
 | [`deploy/chat-test/`](deploy/chat-test/README.md) | 채팅을 서버 2대로 로컬 재현 (docker compose) |
 
+### 산출물
+
+| | |
+|---|---|
+| [요구사항 정의서](docs/deliverables/ToTheWork_요구사항정의서.docx) | 기능 122 · 품질 28 · 인터페이스 13개 요구사항, 날짜별 제/개정 이력 |
+| [빌드 개발 명세서](docs/deliverables/ToTheWork_빌드개발명세서.docx) | 1~3차 빌드 태스크, 유스케이스·클래스·메뉴 전개도, 핵심 알고리즘, DB 설계 |
+| [소프트웨어 시험결과서](docs/deliverables/ToTheWork_SW_Test.docx) | 요구사항별 테스트 케이스 296건과 실행 결과 |
+
 ---
 
 <div align="center">

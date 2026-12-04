@@ -19,8 +19,6 @@
 
 ### [🔗 tothework.com](https://tothework.com)
 
-<sub>API 서버 · <code>api.tothework.com</code></sub>
-
 </div>
 
 ---

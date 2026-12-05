@@ -21,6 +21,7 @@ class RedisChatSubscriberTest {
     private static final byte[] PATTERN = "chat:stores:*".getBytes(StandardCharsets.UTF_8);
 
     @Mock private SimpMessagingTemplate messagingTemplate;
+    @Mock private ChatResyncNotifier resyncNotifier;
     private final JsonMapper jsonMapper = JsonMapper.builder().build();
 
     @Test
@@ -43,8 +44,16 @@ class RedisChatSubscriberTest {
         verify(messagingTemplate, never()).convertAndSend(anyString(), any(Object.class));
     }
 
+    /** Redis가 패턴 구독을 (다시) 확정하면 이 서버의 사용자에게 다시 조회하라고 알린다. 끊긴 동안의 이벤트는 오지 않았다. */
+    @Test
+    void aConfirmedSubscriptionTellsConnectedUsersToResync() {
+        subscriber().onPatternSubscribed(PATTERN, 1);
+
+        verify(resyncNotifier).notifyConnectedUsers(ChatResyncSignal.REDIS_RESUBSCRIBED);
+    }
+
     private RedisChatSubscriber subscriber() {
-        return new RedisChatSubscriber(messagingTemplate, jsonMapper);
+        return new RedisChatSubscriber(messagingTemplate, jsonMapper, resyncNotifier);
     }
 
     private static DefaultMessage message(String channel, String body) {

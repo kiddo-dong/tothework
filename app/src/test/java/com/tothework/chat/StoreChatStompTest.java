@@ -29,6 +29,8 @@ import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.redis.core.RedisCallback;
+import org.springframework.data.redis.core.types.RedisClientInfo;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.mail.javamail.JavaMailSender;
@@ -59,6 +61,7 @@ import org.springframework.web.socket.messaging.WebSocketStompClient;
 class StoreChatStompTest {
 
     private static final Duration WAIT = Duration.ofSeconds(5);
+    private static final String RESYNC = "/user/queue/chat-sync";
 
     @LocalServerPort private int port;
     @Autowired private MockMvc mockMvc;
@@ -220,6 +223,45 @@ class StoreChatStompTest {
         assertThat((String) JsonPath.read(event, "$.message.content")).isEqualTo("app2에서 보냄");
     }
 
+    /**
+     * Redis 구독이 끊겼다 다시 맺어지면 이 서버에 붙은 사용자에게 재동기화 신호가 간다. 끊긴 동안 발행된 이벤트는 오지
+     * 않았으므로 클라이언트가 조회로 채운다. 실제 장애처럼 Redis가 구독 연결을 끊게 하고(CLIENT KILL TYPE pubsub)
+     * 드라이버가 다시 붙어 구독하는 경로를 그대로 탄다. 복구 뒤에는 메시지가 다시 실시간으로, 한 번씩만 와야 한다.
+     */
+    @Test
+    void losingTheRedisSubscriptionTellsConnectedUsersToResync() throws Exception {
+        Client ownerClient = connect(owner.bearer());
+        Client staffClient = connect(staff.bearer());
+        BlockingQueue<String> ownerSync = ownerClient.subscribe(RESYNC);
+        BlockingQueue<String> staffSync = staffClient.subscribe(RESYNC);
+        BlockingQueue<String> inbox = staffClient.subscribe(topic());
+        awaitSubscribers(RESYNC, 2);
+        awaitSubscribers(topic(), 1);
+
+        assertThat(killRedisSubscriptions()).as("끊은 구독 연결 수").isPositive();
+
+        for (BlockingQueue<String> sync : List.of(ownerSync, staffSync)) {
+            String signal = sync.poll(15, TimeUnit.SECONDS);
+            assertThat(signal).as("재동기화 신호").isNotNull();
+            assertThat((String) JsonPath.read(signal, "$.reason")).isEqualTo("REDIS_RESUBSCRIBED");
+        }
+
+        staffClient.send("chat.send", "{\"content\":\"복구 뒤 메시지\"}");
+        String event = inbox.poll(5, TimeUnit.SECONDS);
+        assertThat(event).isNotNull();
+        assertThat((String) JsonPath.read(event, "$.message.content")).isEqualTo("복구 뒤 메시지");
+        assertThat(inbox.poll(1, TimeUnit.SECONDS)).as("다시 구독하면서 구독이 두 개가 되면 두 번 온다").isNull();
+    }
+
+    /** 재동기화 신호 큐는 매장과 무관하므로 로그인만 하면 구독할 수 있다. */
+    @Test
+    void anyLoggedInUserCanSubscribeToTheResyncQueue() throws Exception {
+        Client outsider = connect(stranger.bearer());
+        outsider.subscribe(RESYNC);
+        awaitSubscribers(RESYNC, 1);
+        assertThat(outsider.session.isConnected()).isTrue();
+    }
+
     /** 로컬 전송은 Redis 리스너 한 곳에서만 한다. 발행하면서 직접 보내기도 하면 같은 서버의 사람이 두 번 받는다. */
     @Test
     void aMessageIsDeliveredOnceToEachSubscriber() throws Exception {
@@ -257,6 +299,25 @@ class StoreChatStompTest {
     /** SUBSCRIBE는 비동기라, 서버에 구독이 등록된 걸 확인한 뒤에 보낸다. */
     private void awaitSubscribers(String destination, int count) {
         await().atMost(WAIT).until(() -> subscribers(destination) == count);
+    }
+
+    /** Redis가 구독 연결을 끊게 한다. 패턴 구독(psub)이 걸린 클라이언트만 골라 CLIENT KILL 한다. */
+    private int killRedisSubscriptions() {
+        Integer killed = redisTemplate.execute((RedisCallback<Integer>) connection -> {
+            int count = 0;
+            for (RedisClientInfo client : connection.serverCommands().getClientList()) {
+                String psub = client.get("psub");
+                if (psub != null && Long.parseLong(psub) > 0) {
+                    String address = client.getAddressPort();
+                    int colon = address.lastIndexOf(':');
+                    connection.serverCommands().killClient(address.substring(0, colon),
+                            Integer.parseInt(address.substring(colon + 1)));
+                    count++;
+                }
+            }
+            return count;
+        });
+        return killed == null ? 0 : killed;
     }
 
     private Client connect(String bearer) throws Exception {

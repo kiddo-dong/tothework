@@ -15,11 +15,11 @@
 ![Redis](https://img.shields.io/badge/Redis%20(ElastiCache)-DC382D?style=flat-square)
 ![Spring AI](https://img.shields.io/badge/Spring%20AI-2.0.0-6DB33F?style=flat-square)
 
-<br>
-
-### [🔗 tothework.com](https://tothework.com)
-
 </div>
+
+> **운영 상태** — 2026년 8월부터 AWS EC2에서 운영했고, 마지막에는 ALB 뒤 서버 2대로 운영했다. 프리티어가 끝난 뒤
+> 월 비용(약 20만 원) 때문에 **2026년 12월에 운영을 종료했다.** 아래의 인프라·배포 설명은 운영했던 구성이다.
+> 코드·테스트·문서와 서버 2대 로컬 재현 환경([`deploy/chat-test/`](deploy/chat-test/README.md))은 그대로 동작한다.
 
 ---
 
@@ -174,7 +174,7 @@ AI 엔드포인트에는 호출 제한이 걸려 있다(`shared/ratelimit`). 비
 매장마다 단체 채팅방이 하나 있다. 매장을 만들면 같은 트랜잭션에서 방이 생기고, 그 매장의 재직 멤버만 들어올 수 있다.
 
 - 이전 메시지는 REST로, 새 메시지는 **WebSocket(STOMP)** 으로 실시간 주고받는다. 수정·삭제도 실시간으로 반영된다.
-- 서버가 2대라 서로 다른 서버에 붙은 사람도 같은 메시지를 받도록 **Redis Pub/Sub**으로 서버 사이에 전달한다.
+- 서버 2대 구성에서 서로 다른 서버에 붙은 사람도 같은 메시지를 받도록 **Redis Pub/Sub**으로 서버 사이에 전달한다.
 - 권한이 없는 연결은 끊고, 남의 메시지 수정 같은 실수는 보낸 사람에게만 알리고 연결은 유지한다.
 
 흐름과 설계 이유는 [`docs/chat-architecture.md`](docs/chat-architecture.md)에 있다.
@@ -257,19 +257,21 @@ AI 엔드포인트에는 호출 제한이 걸려 있다(`shared/ratelimit`). 비
 
 ### 인프라 · 배포
 
+운영했던 구성이다(2026년 12월 운영 종료).
+
 | 분류 | 사용 기술 | 비고 |
 |---|---|---|
-| **서버** | AWS EC2 ×2 (`ap-northeast-2`, 프라이빗 서브넷) | ALB 뒤에서 앱만 실행한다 |
+| **서버** | AWS EC2 ×2 (`ap-northeast-2`, 프라이빗 서브넷) | ALB 뒤에서 앱만 실행했다 |
 | **DB** | AWS RDS (MySQL 8) | 업무 데이터. 자동 백업·유지보수 창 위임 |
-| **벡터 DB** | AWS RDS for PostgreSQL + pgvector | 근로기준법 임베딩. 두 서버가 함께 쓴다 |
+| **벡터 DB** | PostgreSQL + pgvector | 근로기준법 임베딩. 두 서버가 함께 쓰도록 RDS로 옮길 계획이었으나 운영 종료 전에 마치지 못했다 |
 | **캐시·메시징** | AWS ElastiCache (Redis/Valkey) | 채팅 서버 간 전달(Pub/Sub), 호출 제한 카운터 |
 | **스토리지** | AWS S3 | 프로필·매장·매뉴얼 이미지. key로 저장하고 URL은 조립 |
 | **모니터링** | Amazon CloudWatch | EC2 기본 지표(CPU·네트워크·디스크) + **CloudWatch Agent로 로그 수집** |
 | **프로세스 관리** | systemd | 전용 계정으로 실행, 부팅 시 자동 기동, 시크릿은 `EnvironmentFile` |
-| **배포** | 로컬 빌드 → S3 → SSM으로 한 대씩 | 현재는 수동이다. 그림의 Docker·ECR·GitHub Actions 자동 배포는 전환 예정 |
-| **서버 접근** | AWS Systems Manager (SSM) | SSH를 열지 않는다. 세션과 원격 명령 모두 SSM |
+| **배포** | 로컬 빌드 → S3 → SSM으로 한 대씩 | 수동으로 배포했다. 그림의 Docker·ECR·GitHub Actions 자동 배포는 전환 전에 운영을 종료했다 |
+| **서버 접근** | AWS Systems Manager (SSM) | SSH를 열지 않았다. 세션과 원격 명령 모두 SSM |
 | **로드밸런서** | AWS ALB | TLS 종료(ACM 인증서), EC2의 `8080`으로 전달, 헬스체크 `/health` |
-| **프론트엔드** | Vercel | [`tothework.com`](https://tothework.com) |
+| **프론트엔드** | Vercel | 웹 프론트엔드 (별도 저장소) |
 | **운영 상태** | Spring Boot Actuator | `health`·`info`·`metrics`·`loggers`, **8081 루프백 전용** |
 | **로그** | Logback 파일 롤링 + journalctl | 50MB 단위, 30일 보관, 총 1GB 상한 |
 
@@ -290,12 +292,16 @@ ALB는 8080(트래픽 포트)으로만 보내고 8081은 루프백이라, 상세
 
 ![아키텍처](docs/images/architecture.png)
 
-- 요청은 **ALB를 거쳐서만** 들어온다. 앱은 8080으로 받고(`SERVER_ADDRESS=0.0.0.0`), EC2 보안 그룹은 8080을 ALB
-  보안 그룹에서만 허용한다. Actuator는 8081 루프백 전용이라 ALB로도 닿지 않는다.
-- 앱 서버 2대는 서로 다른 가용 영역의 프라이빗 서브넷에 있고, **같은 jar를 같은 설정으로** 돌린다. 상태는 서버에 두지
-  않고 공유 저장소에 둔다. 업무 데이터는 RDS MySQL, 벡터는 RDS PostgreSQL, 채팅 전달·호출 제한은 ElastiCache다.
-- 서버 밖으로 나가는 통신(OpenAI, 메일, 소셜 로그인)은 NAT Gateway를, S3는 Gateway VPC Endpoint를 거친다.
-- 그림 아래의 CI/CD(GitHub Actions → ECR → SSM)는 **전환 예정**이다. 지금은 [배포](#배포)의 수동 절차를 쓴다.
+운영했던 구성이다(2026년 12월 운영 종료).
+
+- 요청은 **ALB를 거쳐서만** 들어왔다. 앱은 8080으로 받고(`SERVER_ADDRESS=0.0.0.0`), EC2 보안 그룹은 8080을 ALB
+  보안 그룹에서만 허용했다. Actuator는 8081 루프백 전용이라 ALB로도 닿지 않는다.
+- 앱 서버 2대는 서로 다른 가용 영역의 프라이빗 서브넷에 있었고, **같은 jar를 같은 설정으로** 돌렸다. 상태는 서버에
+  두지 않고 공유 저장소에 뒀다. 업무 데이터는 RDS MySQL, 채팅 전달·호출 제한은 ElastiCache였다. 벡터 DB는 RDS
+  PostgreSQL로 옮길 계획이었으나 운영 종료 전에 마치지 못했다.
+- 서버 밖으로 나가는 통신(OpenAI, 메일, 소셜 로그인)은 NAT Gateway를, S3는 Gateway VPC Endpoint를 거쳤다.
+- 그림 아래의 CI/CD(GitHub Actions → ECR → SSM)는 전환 전에 운영을 종료했다. 운영 중에는 [배포](#배포)의 수동
+  절차를 썼다.
 
 ---
 
@@ -676,8 +682,8 @@ SPRING_PROFILES_ACTIVE=localdb DB_PASSWORD=... ./gradlew build   # Docker가 없
 
 ## 배포
 
-지금은 **수동 배포**다. 서버 2대에 같은 jar를 한 대씩 올린다. 그림의 GitHub Actions → ECR → SSM 자동 배포는 전환
-예정이다.
+운영할 때 쓰던 **수동 배포** 절차다(2026년 12월 운영 종료). 서버 2대에 같은 jar를 한 대씩 올렸다. 그림의 GitHub
+Actions → ECR → SSM 자동 배포는 전환 전에 운영을 종료했다.
 
 ```bash
 ./gradlew build                 # 테스트까지 (Docker 필요)
